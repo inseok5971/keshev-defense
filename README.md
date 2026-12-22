@@ -19,4 +19,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\start-alekov.ps1
 브라우저에서 `http://127.0.0.1:5189/`를 엽니다. 종료는 `Ctrl+C`입니다.
 자세한 절차, 구성도, 오류별 확인 순서, 확인한 것과 미확인 항목은 [on-client/docs/STUDENT_RUNBOOK.md](on-client/docs/STUDENT_RUNBOOK.md)를 봅니다.
 
+최종 인수인계 기록(재현 기록, 13~21단계 결과 표, 데이터 보존 계획)은 [on-client/docs/STUDENT_FINAL_HANDOVER.md](on-client/docs/STUDENT_FINAL_HANDOVER.md)를 봅니다.
+
 비밀값(키·토큰·비밀번호)은 저장소에 넣지 않습니다.
