@@ -341,6 +341,90 @@ function renderStatusView(input) {
   return root;
 }
 
+// 17단계: AI 연결 점검 결과 표시와 사건 설명 기본 표시 (textContent 만 사용)
+// 매 호출마다 새 root 를 돌려주므로 이전 점검 결과(오류 안내 포함)는 남지 않습니다. 자동 재점검은 하지 않습니다.
+const AI_ERROR_RULES = [
+  [/CANCEL/i, '취소됨', '점검이 취소되었습니다. 이전 결과는 현재 결과가 아닙니다.'],
+  [/NO_?MODEL|MODEL_?(NOT|UNAVAILABLE|EMPTY)|MODEL/i, '쓸 수 있는 모델 없음', '사용할 수 있는 모델이 없습니다. 담당자에게 모델 허용 설정 확인을 요청하세요.'],
+  [/PROVISION|PENDING|UNVERIFIED|UNKNOWN|UNAVAILABLE/i, '권한 준비 중 또는 확인 불가', '학생 잘못이 아닙니다. 담당자에게 계정 연결과 앱 권한 확인을 요청하세요.'],
+  [/RATE|TIMEOUT|TIMED_?OUT|NETWORK|RETRY/i, '요청 제한·시간 초과·네트워크 문제', '잠시 뒤 사용자가 직접 현재 API 연결 점검 버튼을 다시 누르세요.'],
+  [/QUOTA|USAGE|LIMIT|BUDGET/i, '반 사용량·이용 한도', '이용 한도에 도달했을 수 있습니다. 담당자에게 확인하세요.'],
+  [/HOUR|WINDOW|SCHEDULE|OUTSIDE|CLOSED/i, '이용 시간 아님', '이용 시간을 확인하세요.'],
+  [/LOGIN|AUTH|TOKEN|CREDENTIAL|UNAUTHORIZED|401/i, '인증 실패', '계정 연결을 다시 확인하고, 계속되면 담당자에게 확인하세요.'],
+  [/FORBIDDEN|ACCESS|DENIED|403|BLOCK/i, '접근 제한', '접근이 제한되었습니다. 계정 연결을 다시 확인하고 담당자에게 확인하세요.'],
+];
+
+function aiErrorGuide(code) {
+  const c = typeof code === 'string' ? code : '';
+  for (const [re, title, guide] of AI_ERROR_RULES) if (re.test(c)) return [title, guide];
+  return ['확인 불가', '원인을 확인할 수 없습니다. 계정 연결을 확인하고 잠시 뒤 직접 다시 점검하세요. 계속되면 담당자에게 확인을 요청하세요.'];
+}
+
+function renderAiConnectionView(input) {
+  const { status, mode, data, error, checkedAt } = input || {};
+  const root = h('div', null, 'student-ai-connection');
+  root.dataset.studentAiStatus = String(status);
+  const ml = modeLine(mode);
+  if (ml) root.append(h('p', ml));
+  if (status === 'idle' || status == null) {
+    root.append(h('p', 'AI 연결 점검 전'));
+    root.append(h('p', '점검은 사용자가 현재 API 연결 점검 버튼을 직접 눌러야 시작합니다. 자동으로 다시 점검하지 않습니다.'));
+    return root;
+  }
+  if (status === 'loading') {
+    root.append(h('p', 'AI 연결 점검 중'));
+    return root;
+  }
+  if (status === 'ok' && data && typeof data === 'object') {
+    const aud = data.audienceAuthorization;
+    const label = aud === 'verified' ? '앱 권한 확인 후 점검(verified)' : aud === 'test' ? '시험 연결 점검(test)' : '점검 종류 확인 불가(unknown)';
+    root.append(h('p', '결과: ' + label, 'student-ai-result'));
+    root.append(h('p', '응답 모델 수(modelCount): ' + (typeof data.modelCount === 'number' ? String(data.modelCount) : '확인 불가')));
+    root.append(h('p', '점검 시각(checkedAt): ' + str(typeof checkedAt === 'string' ? checkedAt : data.checkedAt)));
+    root.append(h('p', '연결만 점검했습니다. 사건 설명은 아직 실행하지 않았습니다. 모델 목록 응답은 사건 설명이 아닙니다. 사건 설명은 보안 기록에서 따로 요청합니다.'));
+    root.append(h('p', '다시 점검은 사용자가 버튼을 직접 누를 때만 실행됩니다.'));
+    return root;
+  }
+  if (status === 'error') {
+    const code = error && typeof error.code === 'string' && error.code ? error.code : '확인 불가';
+    const msg = error && typeof error.message === 'string' && error.message ? error.message : '확인 불가';
+    const [title, guide] = aiErrorGuide(code);
+    root.append(h('p', 'AI 연결 점검 실패: ' + title, 'student-ai-error'));
+    root.append(h('p', '오류 코드(code): ' + code));
+    root.append(h('p', '메시지: ' + msg));
+    root.append(h('p', '안내: ' + guide));
+    root.append(h('p', '연결 완료로 표시하지 않습니다. 다시 점검은 사용자가 버튼을 직접 누르세요.'));
+    return root;
+  }
+  root.append(h('p', 'AI 연결 상태 확인 불가: 받은 값을 해석할 수 없습니다. 연결 완료로 표시하지 않습니다.'));
+  return root;
+}
+
+function renderExplanationView(input) {
+  const { event, explanation } = input || {};
+  const ex = explanation && typeof explanation === 'object' ? explanation : {};
+  const root = h('div', null, 'student-explanation');
+  const eid = event && typeof event.id === 'string' && event.id ? event.id : '';
+  if (ex.status === 'ok' && ex.data && typeof ex.data === 'object' && eid) {
+    root.setAttribute('data-student-explanation-event', eid);
+    root.append(h('p', '사건 ID: ' + eid));
+    root.append(h('p', 'AI 설명 요약: ' + str(ex.data.summary)));
+    return root;
+  }
+  if (ex.status === 'loading') { root.append(h('p', 'AI 사건 설명 요청 중')); return root; }
+  if (ex.status === 'error') {
+    const code = ex.error && typeof ex.error.code === 'string' && ex.error.code ? ex.error.code : '확인 불가';
+    const msg = ex.error && typeof ex.error.message === 'string' && ex.error.message ? ex.error.message : '확인 불가';
+    root.append(h('p', 'AI 사건 설명 실패'));
+    root.append(h('p', '오류 코드(code): ' + code));
+    root.append(h('p', '메시지: ' + msg));
+    root.append(h('p', '기존 기록은 그대로 유지됩니다.'));
+    return root;
+  }
+  root.append(h('p', 'AI 사건 설명을 아직 실행하지 않았습니다.'));
+  return root;
+}
+
 export function createStudentView() {
   return {
     renderIdentity(input) { return renderIdentityView(input); },
@@ -348,8 +432,8 @@ export function createStudentView() {
     renderEvents(input) { return renderEventsView(input); },
     renderStatus(input) { return renderStatusView(input); },
     renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
-    renderAiConnection() { return '학생 구현 대기: 모델 응답 점검과 실제 사건 설명을 구분하고 AI 오류·취소·수동 복구를 안내하세요.'; },
-    renderExplanation() { return '학생 구현 대기: 선택한 사건의 근거·규칙·현재 상태와 AI 설명을 연결하세요. 제안은 자동 실행하지 않습니다.'; },
+    renderAiConnection(input) { return renderAiConnectionView(input); },
+    renderExplanation(input) { return renderExplanationView(input); },
     renderAction() { return '학생 구현 대기: 현재 사건·조치·실제 대상·사람 확인·ACK와 원천 효과·unknown을 구분하세요.'; },
   };
 }
