@@ -400,28 +400,87 @@ function renderAiConnectionView(input) {
   return root;
 }
 
+// 18단계: 근거에 연결된 AI 사건 설명 (textContent 만 사용, 실행 버튼 없음)
+// 매 호출마다 새 root 를 돌려주므로 다른 기록·새로고침·실패 때 이전 설명과 성공 속성은 남지 않습니다.
+function explError(root, ex) {
+  const code = ex && ex.error && typeof ex.error.code === 'string' && ex.error.code ? ex.error.code : '확인 불가';
+  const msg = ex && ex.error && typeof ex.error.message === 'string' && ex.error.message ? ex.error.message : '확인 불가';
+  root.append(h('p', 'AI 설명 실패: ' + msg, 'student-explanation-error'));
+  root.append(h('p', '오류 코드(code): ' + code));
+  root.append(h('p', '기록은 그대로입니다. 이 실패는 업무 앱 판정이나 보안 기록 표시와 별개이며 과제 실패가 아닙니다.'));
+}
+
 function renderExplanationView(input) {
-  const { event, explanation } = input || {};
+  const { event, explanation, checkedAt } = input || {};
   const ex = explanation && typeof explanation === 'object' ? explanation : {};
   const root = h('div', null, 'student-explanation');
-  const eid = event && typeof event.id === 'string' && event.id ? event.id : '';
-  if (ex.status === 'ok' && ex.data && typeof ex.data === 'object' && eid) {
-    root.setAttribute('data-student-explanation-event', eid);
-    root.append(h('p', '사건 ID: ' + eid));
-    root.append(h('p', 'AI 설명 요약: ' + str(ex.data.summary)));
+  const ml = modeLine(ex.mode);
+  if (ml && ex.status) root.append(h('p', ml));
+  const hasEvent = event && typeof event === 'object' && typeof event.id === 'string' && event.id;
+
+  if (ex.status === 'error') { explError(root, ex); return root; }
+  if (!hasEvent) { root.append(h('p', '보안 기록에서 기록을 먼저 고르세요')); return root; }
+  if (ex.status === 'loading') { root.append(h('p', '설명 요청 중 · 선택한 기록: ' + event.id)); return root; }
+  if (ex.status !== 'ok' || !ex.data || typeof ex.data !== 'object') {
+    root.append(h('p', 'AI 설명을 아직 요청하지 않았습니다. 선택한 기록: ' + event.id));
     return root;
   }
-  if (ex.status === 'loading') { root.append(h('p', 'AI 사건 설명 요청 중')); return root; }
-  if (ex.status === 'error') {
-    const code = ex.error && typeof ex.error.code === 'string' && ex.error.code ? ex.error.code : '확인 불가';
-    const msg = ex.error && typeof ex.error.message === 'string' && ex.error.message ? ex.error.message : '확인 불가';
-    root.append(h('p', 'AI 사건 설명 실패'));
-    root.append(h('p', '오류 코드(code): ' + code));
-    root.append(h('p', '메시지: ' + msg));
-    root.append(h('p', '기존 기록은 그대로 유지됩니다.'));
+
+  const d = ex.data;
+  if (d.executed === true) {
+    root.append(h('p', 'AI 설명을 사용할 수 없습니다: 이미 실행했다고 답한 설명은 쓸 수 없습니다.'));
+    root.append(h('p', '기록은 그대로입니다.'));
     return root;
   }
-  root.append(h('p', 'AI 사건 설명을 아직 실행하지 않았습니다.'));
+  const evidence = Array.isArray(event.evidence) ? event.evidence : [];
+  const byId = new Map(evidence.filter((x) => x && typeof x.id === 'string').map((x) => [x.id, x]));
+  const cited = Array.isArray(d.evidenceIds) ? d.evidenceIds : [];
+  const missing = cited.filter((id) => typeof id !== 'string' || !byId.has(id));
+  if (cited.length === 0 || missing.length > 0) {
+    root.append(h('p', 'AI 설명을 사용할 수 없습니다: 근거가 맞지 않습니다(근거 부족 또는 선택한 기록에 없는 근거 ID).'));
+    if (missing.length > 0) root.append(h('p', '현재 기록 ' + event.id + '에 없는 근거 ID: ' + missing.map((x) => String(x)).join(', ')));
+    root.append(h('p', '없는 근거를 지어내지 않으며 기록은 그대로입니다.'));
+    return root;
+  }
+
+  root.setAttribute('data-student-explanation-event', event.id);
+  root.append(h('p', '사건 ID: ' + event.id));
+  root.append(h('h4', 'AI 설명(참고용)'));
+  root.append(h('p', str(d.summary)));
+  root.append(h('p', 'AI 설명은 참고 정보입니다. 설명이나 제안만으로 보안 조치가 실행되지 않습니다.'));
+  if (typeof checkedAt === 'string' && checkedAt) root.append(h('p', '확인 시각: ' + checkedAt));
+
+  root.append(h('h4', '인용한 근거'));
+  const eul = h('ul');
+  for (const id of cited) eul.append(h('li', id + ' — ' + str(byId.get(id).text)));
+  root.append(eul);
+
+  root.append(h('h4', '규칙'));
+  const rules = Array.isArray(event.rules) ? event.rules : [];
+  if (rules.length === 0) root.append(h('p', '규칙 없음'));
+  else { const rul = h('ul'); for (const r of rules) rul.append(h('li', str(r && r.id) + ' — ' + str(r && r.text))); root.append(rul); }
+
+  root.append(h('h4', '확인 불가 상태'));
+  const st = event.state && typeof event.state === 'object' ? event.state : {};
+  const unk = [];
+  for (const [k, label] of [['access', '접속'], ['session', '세션'], ['device', '기기']]) {
+    const v = st[k];
+    if (v === 'unknown' || typeof v !== 'string' || !v) unk.push(label + ': 확인 불가(unknown)');
+  }
+  if (unk.length === 0) root.append(h('p', '없음'));
+  else { const ul = h('ul'); for (const x of unk) ul.append(h('li', x)); root.append(ul); }
+  if (unk.length > 0) root.append(h('p', '확인할 수 없는 상태는 정상이나 안전으로 보지 않습니다.'));
+
+  root.append(h('h4', '조치 제안'));
+  const props = Array.isArray(d.proposals) ? d.proposals : [];
+  if (props.length === 0) {
+    const sup = Array.isArray(event.supportedActions) ? event.supportedActions : [];
+    root.append(h('p', sup.length === 0 ? '연동 시스템이 지원하는 조치가 없어 제안이 없습니다(정상)' : 'AI가 제안한 조치가 없습니다.'));
+  } else {
+    const ul = h('ul');
+    for (const p of props) ul.append(h('li', '조치(action): ' + str(p && p.action) + ' · 이유: ' + str(p && p.reason) + ' · 사람 확인이 필요하며 실행되지 않았습니다'));
+    root.append(ul);
+  }
   return root;
 }
 
