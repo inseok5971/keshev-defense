@@ -484,6 +484,78 @@ function renderExplanationView(input) {
   return root;
 }
 
+// 19단계: 조치 제안·사람 확인·서버 접수(ACK)·실제 효과 관측을 구분해 표시 (textContent 만 사용)
+// 조치 버튼·POST 요청·확인 번호는 만들지 않습니다. 새 입력이 오면 새 root 로 이전 표시를 모두 버립니다.
+const ACTION_STATUS_TEXT = {
+  idle: '아직 미실행(idle)',
+  loading: '조치 준비 또는 결과 조회 중(loading). 결과가 아직 확인되지 않았습니다.',
+  prepared: '준비됨·미실행(prepared). 사람 확인 전에는 실행되지 않습니다.',
+  executing: '서버에 전달 중(executing). 결과가 아직 없습니다. 효과는 확인되지 않았습니다.',
+  pending: '서버 접수·처리 중(pending). 서버가 받았다는 응답(ACK)이며 효과가 확인된 것이 아닙니다. 아직 끝나지 않았습니다.',
+  denied: '연동 시스템이 거절함(denied). 효과는 적용되지 않았습니다.',
+  failed: '연동 시스템 처리 실패(failed). 효과는 확인되지 않았습니다.',
+  unknown: '결과 불명(unknown). 성공이나 효과 없음으로 판단하지 마세요. 제공 화면의 결과 재조회 버튼으로 연동 시스템 결과만 다시 조회하세요.',
+  expired: '확인 기한 지남(expired). 이전 준비는 쓸 수 없으니 다시 준비하세요.',
+  error: '요청이 처리되지 않음(error).',
+};
+
+function renderActionView(input) {
+  const { status, event, actionId, target, receipt, observation, message, confirmationExpiresAt, error } = input || {};
+  const root = h('div', null, 'student-action');
+  const rc = receipt && typeof receipt === 'object' ? receipt : {};
+  const ev = event && typeof event === 'object' && typeof event.id === 'string' && event.id ? event : null;
+
+  // 효과 확인은 succeeded 이면서 observation.effectApplied 가 true 일 때만 인정합니다.
+  const confirmed = status === 'succeeded' && observation && typeof observation === 'object' && observation.effectApplied === true;
+  let effective = typeof status === 'string' && Object.hasOwn(ACTION_STATUS_TEXT, status) ? status : (status === 'succeeded' ? 'unknown' : 'unknown');
+  if (status === 'succeeded' && !confirmed) effective = 'unknown';
+
+  if (confirmed) {
+    root.append(h('p', '효과 확인(succeeded)', 'student-action-status'));
+    root.append(h('p', '관측 시각(observedAt): ' + str(observation.observedAt)));
+    root.append(h('p', 'effectApplied: true'));
+    root.append(h('p', 'receiptId: ' + str(rc.receiptId)));
+  } else {
+    root.append(h('p', '상태: ' + ACTION_STATUS_TEXT[effective], 'student-action-status'));
+    if (status === 'succeeded') root.append(h('p', '성공으로 표시하지 않습니다: 연동 시스템의 효과 관측(effectApplied: true)이 없습니다.'));
+  }
+  if (status === 'idle' || status == null) {
+    root.append(h('p', '지금 기록에는 연동 시스템이 지원하는 조치가 없어 조치 준비 버튼이 나오지 않는 것이 정상입니다. 조치는 제공 화면의 버튼으로만 진행합니다.'));
+  }
+  if (status === 'prepared') root.append(h('p', '확인 기한(confirmationExpiresAt): ' + str(confirmationExpiresAt)));
+  if (status === 'error') {
+    const code = error && typeof error.code === 'string' && error.code ? error.code : '확인 불가';
+    const msg = error && typeof error.message === 'string' && error.message ? error.message : '확인 불가';
+    root.append(h('p', '오류 코드(code): ' + code));
+    root.append(h('p', '메시지: ' + msg));
+  } else if (typeof message === 'string' && message) {
+    root.append(h('p', '메시지: ' + message));
+  }
+
+  if (ev) {
+    root.append(h('p', '사건 ID(event.id): ' + ev.id));
+    const evi = Array.isArray(ev.evidence) ? ev.evidence.filter((x) => x && typeof x.id === 'string') : [];
+    if (evi.length > 0) root.append(h('p', '근거 ID: ' + evi.map((x) => x.id).join(', ')));
+  }
+  if (typeof actionId === 'string' && actionId) root.append(h('p', '조치(actionId): ' + actionId));
+  if (target && typeof target === 'object') {
+    if (target.id != null) root.append(h('p', '실제 대상(target.id): ' + String(target.id)));
+    if (target.generation != null) root.append(h('p', '대상 세대(generation): ' + String(target.generation)));
+  }
+  if (rc.requestId != null) root.append(h('p', 'requestId: ' + String(rc.requestId)));
+  if (rc.receiptId != null && !confirmed) root.append(h('p', 'receiptId: ' + String(rc.receiptId)));
+  if (rc.version != null) root.append(h('p', 'version: ' + String(rc.version)));
+  if (observation && typeof observation === 'object' && !confirmed && observation.observedAt != null) {
+    root.append(h('p', '관측 시각(observedAt): ' + String(observation.observedAt) + ' · effectApplied: ' + String(observation.effectApplied)));
+  }
+
+  if (ev && typeof status === 'string' && status !== 'idle' && status !== 'error') {
+    root.setAttribute('data-student-action-event', ev.id);
+    if (rc.requestId != null) root.setAttribute('data-student-action-request', String(rc.requestId));
+  }
+  return root;
+}
+
 export function createStudentView() {
   return {
     renderIdentity(input) { return renderIdentityView(input); },
@@ -493,6 +565,6 @@ export function createStudentView() {
     renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
     renderAiConnection(input) { return renderAiConnectionView(input); },
     renderExplanation(input) { return renderExplanationView(input); },
-    renderAction() { return '학생 구현 대기: 현재 사건·조치·실제 대상·사람 확인·ACK와 원천 효과·unknown을 구분하세요.'; },
+    renderAction(input) { return renderActionView(input); },
   };
 }
