@@ -58,10 +58,68 @@ function renderIdentityView(input) {
   return root;
 }
 
+// 14단계: 업무 앱 접근 판정 표시 (textContent 만 사용)
+const DECISION_TEXT = {
+  allow: '접근 허용(allow)',
+  deny: '접근 거부(deny)',
+  challenge: '추가 인증 또는 확인 필요(challenge)',
+  unknown: '판정 확인 불가(unknown)',
+};
+const DECISION_NOTE = {
+  allow: '정책상 접근 허용이라는 뜻이며 실제 앱 접속 성공을 보장하지 않습니다.',
+  deny: '정책상 접근이 거부되었습니다.',
+  challenge: '추가 인증 또는 확인이 필요합니다. 이 앱이 추가 인증을 대신 수행하지 않습니다.',
+  unknown: '판정을 확인할 수 없습니다. 접근이 허용되지 않은 것으로 취급합니다.',
+};
+
+function modeLine(mode) {
+  if (mode === 'demo') return '자료 상태: 예제 자료';
+  if (mode === 'disconnected') return '자료 상태: 연결 없음';
+  if (mode === 'connected') return null;
+  return '자료 상태: 확인 불가';
+}
+
+function renderDecisionView(input) {
+  const { status, mode, data, error, appId } = input || {};
+  const root = h('div', null, 'student-decision');
+  root.dataset.studentDecisionStatus = String(status);
+  const ml = modeLine(mode);
+  if (ml) root.append(h('p', ml, 'student-decision-mode'));
+  if (status === 'idle') {
+    root.append(h('p', '앱을 골라 접속을 요청하세요.'));
+    return root;
+  }
+  if (status === 'loading') {
+    root.append(h('p', '판정 확인 중' + (typeof appId === 'string' && appId ? ' · 대상 앱: ' + appId : '')));
+    return root;
+  }
+  if (status === 'error') {
+    const msg = error && typeof error.message === 'string' && error.message ? error.message : '확인 불가';
+    root.append(h('p', '요청 실패: ' + msg, 'student-decision-error'));
+    root.append(h('p', '이것은 접근 거부 판정이 아닙니다. 서버의 판정을 받지 못했으므로 접근이 허용되었다는 뜻도 아닙니다.'));
+    return root;
+  }
+  if (status === 'ok' && data && typeof data === 'object') {
+    const code = typeof data.decision === 'string' ? data.decision : '';
+    const known = Object.hasOwn(DECISION_TEXT, code);
+    const label = known ? DECISION_TEXT[code] : '판정 확인 불가(unknown)';
+    const note = known ? DECISION_NOTE[code] : DECISION_NOTE.unknown;
+    root.dataset.studentDecision = known ? code : 'unknown';
+    root.append(h('p', '대상 앱: ' + str(data.appId || appId)));
+    root.append(h('p', '판정: ' + label, 'student-decision-result'));
+    root.append(h('p', note));
+    root.append(h('p', '판정 이유: ' + str(data.reason)));
+    root.append(h('p', '판정 시각: ' + str(data.checkedAt)));
+    return root;
+  }
+  root.append(h('p', '판정 확인 불가(unknown): 받은 값을 해석할 수 없습니다. 접근이 허용되지 않은 것으로 취급합니다.'));
+  return root;
+}
+
 export function createStudentView() {
   return {
     renderIdentity(input) { return renderIdentityView(input); },
-    renderDecision() { return '학생 구현 대기: 서버의 판정과 이유를 연결하세요.'; },
+    renderDecision(input) { return renderDecisionView(input); },
     renderEvents() { return '학생 구현 대기: 본인 접속·XDR 기록을 연결하세요.'; },
     renderStatus() { return '학생 구현 대기: 기기·세션·알림과 연결 점검 상태를 구분하세요.'; },
     renderVulnerabilities() { return '학생 구현 대기: 정확한 설치 버전·OSV 출처·조회 시각·부분 결과·조회 실패를 구분하세요.'; },
